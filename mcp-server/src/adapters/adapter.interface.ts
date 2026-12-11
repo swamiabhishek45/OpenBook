@@ -12,7 +12,11 @@ export interface OpenBookAdapter {
   listWorkspaces(): Promise<WorkspaceSummary[]>;
   getWorkspace(workspaceId: string): Promise<WorkspaceDetail>;
   listDocuments(workspaceId: string): Promise<DocumentSummary[]>;
-  getDocument(sourceId: string, includeFullContent?: boolean): Promise<DocumentDetail>;
+  getDocument(
+    sourceId: string,
+    includeFullContent?: boolean,
+    workspaceId?: string
+  ): Promise<DocumentDetail>;
   searchDocuments(
     query: string,
     workspaceId?: string,
@@ -23,7 +27,7 @@ export interface OpenBookAdapter {
     type: "url" | "text" | "youtube",
     contentOrUrl: string,
     title?: string
-  ): Promise<{ sourceId: string; status: string; title: string }>;
+  ): Promise<{ sourceId: string; status: string; title: string; error?: string }>;
   searchResearchSources(
     query: string,
     searchDepth?: "basic" | "advanced"

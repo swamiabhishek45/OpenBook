@@ -1,35 +1,38 @@
 import path from "node:path";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 
-// 1. Try local mcp-server/.env
-const localEnvPath = path.resolve(process.cwd(), ".env");
-if (fs.existsSync(localEnvPath)) {
-  dotenv.config({ path: localEnvPath });
-}
+// Directory of this file: mcp-server/src (tsx) or mcp-server/dist (built).
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const packageRoot = path.resolve(moduleDir, "..");
 
-// 2. Fall back to server/.env if DATABASE_URL or other key vars are missing
-const serverEnvPath = path.resolve(process.cwd(), "../server/.env");
-if (fs.existsSync(serverEnvPath)) {
-  dotenv.config({ path: serverEnvPath, override: false });
-}
+/** Root of the OpenBook `server/` package (sibling of mcp-server/). */
+export const serverRoot = path.resolve(packageRoot, "../server");
 
-// Also check relative to __dirname / current file when running from different CWDs
-const fallbackServerEnvPath = path.resolve(
-  new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
-  "../../server/.env"
-);
-if (fs.existsSync(fallbackServerEnvPath)) {
-  dotenv.config({ path: fallbackServerEnvPath, override: false });
+// Load order (earlier wins; dotenv never overrides a set variable):
+//   1. variables already in the environment (e.g. set by the MCP client config)
+//   2. mcp-server/.env
+//   3. server/.env  (shares DATABASE_URL, OPENAI_API_KEY, PINECONE_*, TAVILY_API_KEY, ...)
+for (const envPath of [
+  path.join(packageRoot, ".env"),
+  path.join(serverRoot, ".env"),
+]) {
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: false });
+  }
 }
 
 export const config = {
-  mode: (process.env.OPENBOOK_MODE?.toLowerCase() === "api" ? "api" : "direct") as "direct" | "api",
+  mode: (process.env.OPENBOOK_MODE?.toLowerCase() === "api" ? "api" : "direct") as
+    | "direct"
+    | "api",
   apiUrl: process.env.OPENBOOK_API_URL || "http://localhost:8081",
+  /** Better Auth session token, sent as `Authorization: Bearer` (API mode). */
   apiKey: process.env.OPENBOOK_API_KEY || "",
+  /** Raw Cookie header copied from a signed-in browser session (API mode). */
+  sessionCookie: process.env.OPENBOOK_SESSION_COOKIE || "",
+  /** Restricts direct mode to one user's workspaces. Strongly recommended. */
   userId: process.env.OPENBOOK_USER_ID || "",
   databaseUrl: process.env.DATABASE_URL || "",
-  openaiApiKey: process.env.OPENAI_API_KEY || "",
-  pineconeApiKey: process.env.PINECONE_API_KEY || "",
-  tavilyApiKey: process.env.TAVILY_API_KEY || "",
 };

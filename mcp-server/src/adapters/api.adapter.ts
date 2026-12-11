@@ -10,68 +10,78 @@ import type {
   ArtifactResult,
 } from "../types.js";
 
+/**
+ * Talks to a running OpenBook server over HTTP, as a signed-in user.
+ *
+ * Authentication uses the user's Better Auth session: set OPENBOOK_SESSION_COOKIE
+ * to the Cookie header of a signed-in browser request (or OPENBOOK_API_KEY to a
+ * session token if the server enables Better Auth's bearer plugin).
+ *
+ * The server's routes return bare JSON objects/arrays, and artifact generation
+ * is asynchronous there: created artifacts come back PENDING and are polled
+ * until they finish.
+ */
 export class ApiAdapter implements OpenBookAdapter {
-  private baseUrl: string;
-  private apiKey: string;
-
-  constructor() {
-    this.baseUrl = config.apiUrl.replace(/\/$/, "");
-    this.apiKey = config.apiKey;
-  }
+  private baseUrl = config.apiUrl.replace(/\/$/, "");
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const url = `${this.baseUrl}${endpoint}`;
     const headers = new Headers(options.headers || {});
     headers.set("Content-Type", "application/json");
-    if (this.apiKey) {
-      headers.set("Authorization", `Bearer ${this.apiKey}`);
-    }
+    if (config.sessionCookie) headers.set("Cookie", config.sessionCookie);
+    if (config.apiKey) headers.set("Authorization", `Bearer ${config.apiKey}`);
 
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetch(`${this.baseUrl}${endpoint}`, { ...options, headers });
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
+      const body = await res.text().catch(() => "");
+      const hint =
+        res.status === 401
+          ? " (set OPENBOOK_SESSION_COOKIE to a signed-in session cookie)"
+          : "";
       throw new Error(
-        `OpenBook API request to ${endpoint} failed (${res.status} ${res.statusText}): ${errBody}`
+        `OpenBook API ${options.method || "GET"} ${endpoint} failed (${res.status})${hint}: ${body}`
       );
     }
     return res.json() as Promise<T>;
   }
 
   async listWorkspaces(): Promise<WorkspaceSummary[]> {
-    const data = await this.request<{ workspaces: any[] }>("/api/workspaces");
-    return (data.workspaces || []).map((w: any) => ({
+    const workspaces = await this.request<any[]>("/api/workspaces");
+    return workspaces.map((w) => ({
       id: w.id,
       title: w.title,
-      description: w.description,
+      description: w.description ?? null,
       defaultModel: w.defaultModel,
-      sourceCount: w.sourceCount ?? w.sources?.length ?? 0,
-      artifactCount: w.artifactCount ?? w.artifacts?.length ?? 0,
+      sourceCount: w._count?.sources ?? w.sourceCount ?? w.sources?.length ?? 0,
+      artifactCount: w._count?.artifacts ?? w.artifactCount ?? w.artifacts?.length ?? 0,
       createdAt: w.createdAt,
       updatedAt: w.updatedAt,
     }));
   }
 
   async getWorkspace(workspaceId: string): Promise<WorkspaceDetail> {
-    const data = await this.request<{ workspace: any }>(`/api/workspaces/${workspaceId}`);
-    const w = data.workspace;
+    const [w, sources, artifacts] = await Promise.all([
+      this.request<any>(`/api/workspaces/${workspaceId}`),
+      this.request<any[]>(`/api/workspaces/${workspaceId}/sources`),
+      this.request<any[]>(`/api/workspaces/${workspaceId}/artifacts`),
+    ]);
     return {
       id: w.id,
       title: w.title,
-      description: w.description,
+      description: w.description ?? null,
       defaultModel: w.defaultModel,
-      sourceCount: w.sources?.length ?? 0,
-      artifactCount: w.artifacts?.length ?? 0,
+      sourceCount: sources.length,
+      artifactCount: artifacts.length,
       createdAt: w.createdAt,
       updatedAt: w.updatedAt,
-      sources: (w.sources || []).map((s: any) => ({
+      sources: sources.map((s) => ({
         id: s.id,
         title: s.title,
         type: s.type,
         status: s.status,
-        url: s.url,
+        url: s.url ?? null,
         createdAt: s.createdAt,
       })),
-      artifacts: (w.artifacts || []).map((a: any) => ({
+      artifacts: artifacts.map((a) => ({
         id: a.id,
         title: a.title,
         type: a.type,
@@ -82,68 +92,68 @@ export class ApiAdapter implements OpenBookAdapter {
   }
 
   async listDocuments(workspaceId: string): Promise<DocumentSummary[]> {
-    const data = await this.request<{ sources: any[] }>(
-      `/api/workspaces/${workspaceId}/sources`
-    );
-    return (data.sources || []).map((s: any) => ({
+    const sources = await this.request<any[]>(`/api/workspaces/${workspaceId}/sources`);
+    return sources.map((s) => ({
       id: s.id,
       workspaceId: s.workspaceId,
       title: s.title,
       type: s.type,
       status: s.status,
-      url: s.url,
-      chunkCount: s._count?.chunks ?? s.chunks?.length ?? 0,
+      url: s.url ?? null,
+      chunkCount: s._count?.chunks ?? s.chunkCount ?? 0,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     }));
   }
 
+  /** Sources are only routable under their workspace, so find it if not given. */
+  private async findSourceWorkspace(sourceId: string): Promise<string> {
+    for (const w of await this.listWorkspaces()) {
+      const sources = await this.request<any[]>(`/api/workspaces/${w.id}/sources`);
+      if (sources.some((s) => s.id === sourceId)) return w.id;
+    }
+    throw new Error(`Document / Source with ID ${sourceId} not found.`);
+  }
+
   async getDocument(
     sourceId: string,
-    includeFullContent: boolean = true
+    includeFullContent: boolean = true,
+    workspaceId?: string
   ): Promise<DocumentDetail> {
-    const data = await this.request<{ source: any }>(
-      `/api/sources/${sourceId}`
-    ).catch(async () => {
-      // Fallback workspace route if top-level source route doesn't exist
-      return this.request<{ source: any }>(`/api/workspaces/current/sources/${sourceId}`);
-    });
-
-    const s = data.source;
+    const wsId = workspaceId || (await this.findSourceWorkspace(sourceId));
+    const base = `/api/workspaces/${wsId}/sources/${sourceId}`;
+    const [s, chunksRes] = await Promise.all([
+      this.request<any>(base),
+      this.request<any>(`${base}/chunks`).catch(() => []),
+    ]);
+    const chunks: any[] = Array.isArray(chunksRes) ? chunksRes : chunksRes?.chunks ?? [];
     return {
       id: s.id,
       workspaceId: s.workspaceId,
       title: s.title,
       type: s.type,
       status: s.status,
-      url: s.url,
+      url: s.url ?? null,
       content: includeFullContent ? s.content : undefined,
-      metadata: s.metadata,
-      chunkCount: s._count?.chunks ?? s.chunks?.length ?? 0,
+      metadata: s.metadata ?? null,
+      chunkCount: chunks.length,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
-      chunks: s.chunks,
+      chunks: chunks.map((c) => ({
+        id: c.id,
+        index: c.index,
+        content: c.content,
+        tokenCount: c.tokenCount ?? null,
+        page: c.metadata?.page,
+      })),
     };
   }
 
-  async searchDocuments(
-    query: string,
-    workspaceId?: string,
-    limit: number = 8
-  ): Promise<DocumentSearchResult[]> {
-    const endpoint = workspaceId
-      ? `/api/workspaces/${workspaceId}/search`
-      : `/api/search`;
-
-    const data = await this.request<{ results: any[] }>(endpoint, {
-      method: "POST",
-      body: JSON.stringify({ query, limit }),
-    }).catch(async () => {
-      // Fallback to chat context retrieval
-      return { results: [] };
-    });
-
-    return data.results || [];
+  async searchDocuments(): Promise<DocumentSearchResult[]> {
+    throw new Error(
+      "search_documents is not available in API mode: the OpenBook server has no search endpoint. " +
+        "Use direct mode (OPENBOOK_MODE=direct) for semantic search."
+    );
   }
 
   async addDocumentSource(
@@ -152,136 +162,96 @@ export class ApiAdapter implements OpenBookAdapter {
     contentOrUrl: string,
     title?: string
   ): Promise<{ sourceId: string; status: string; title: string }> {
-    let endpoint = `/api/workspaces/${workspaceId}/sources`;
-    let body: any = {};
+    const base = `/api/workspaces/${workspaceId}/sources`;
+    const [endpoint, body] =
+      type === "text"
+        ? [
+            base,
+            {
+              type: "TEXT",
+              title: title?.trim() || contentOrUrl.trim().split("\n")[0].slice(0, 80) || "Note",
+              content: contentOrUrl,
+            },
+          ]
+        : [
+            `${base}/import/${type === "url" ? "website" : "youtube"}`,
+            { url: contentOrUrl, ...(title ? { title } : {}) },
+          ];
 
-    if (type === "text") {
-      body = { title: title || "Note", content: contentOrUrl, type: "TEXT" };
-    } else if (type === "url") {
-      endpoint = `/api/workspaces/${workspaceId}/sources/import/website`;
-      body = { url: contentOrUrl };
-    } else if (type === "youtube") {
-      endpoint = `/api/workspaces/${workspaceId}/sources/import/youtube`;
-      body = { url: contentOrUrl };
-    }
-
-    const data = await this.request<{ source: any }>(endpoint, {
+    const source = await this.request<any>(endpoint, {
       method: "POST",
       body: JSON.stringify(body),
     });
-
-    return {
-      sourceId: data.source.id,
-      status: data.source.status,
-      title: data.source.title,
-    };
+    // The server processes the source in the background; status starts PENDING.
+    return { sourceId: source.id, status: source.status, title: source.title };
   }
 
-  async searchResearchSources(
-    query: string,
-    searchDepth: "basic" | "advanced" = "basic"
-  ): Promise<ResearchSourceResult[]> {
-    const data = await this.request<{ results: any[] }>(
-      "/api/research/search",
-      {
-        method: "POST",
-        body: JSON.stringify({ query, searchDepth }),
-      }
+  async searchResearchSources(): Promise<ResearchSourceResult[]> {
+    throw new Error(
+      "search_research_sources is not available in API mode: the OpenBook server has no web search endpoint. " +
+        "Use direct mode (OPENBOOK_MODE=direct) with TAVILY_API_KEY set."
     );
-    return data.results || [];
   }
 
-  async generateSummary(
+  /** Creates an artifact and waits (up to ~3 min) for background generation. */
+  private async createArtifact(
     workspaceId: string,
-    sourceIds?: string[],
-    focusPrompt?: string
-  ): Promise<ArtifactResult> {
-    const data = await this.request<{ artifact: any }>(
-      `/api/workspaces/${workspaceId}/artifacts`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          type: "SUMMARY",
-          sourceIds,
-          prompt: focusPrompt,
-        }),
-      }
-    );
-    return data.artifact;
-  }
-
-  async createFlashcards(
-    workspaceId: string,
-    count: number = 10,
-    difficulty: "beginner" | "intermediate" | "advanced" = "intermediate"
-  ): Promise<ArtifactResult> {
-    const data = await this.request<{ artifact: any }>(
-      `/api/workspaces/${workspaceId}/artifacts`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          type: "FLASHCARDS",
-          count,
-          difficulty,
-        }),
-      }
-    );
-    return data.artifact;
-  }
-
-  async generateQuiz(
-    workspaceId: string,
-    topic?: string,
-    questionCount: number = 5
-  ): Promise<ArtifactResult> {
-    const data = await this.request<{ artifact: any }>(
-      `/api/workspaces/${workspaceId}/artifacts`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          type: "QUIZ",
-          topic,
-          questionCount,
-        }),
-      }
-    );
-    return data.artifact;
-  }
-
-  async generateMindmap(workspaceId: string): Promise<ArtifactResult> {
-    const data = await this.request<{ artifact: any }>(
-      `/api/workspaces/${workspaceId}/artifacts`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          type: "MINDMAP",
-        }),
-      }
-    );
-    return data.artifact;
-  }
-
-  async generateTakeaways(
-    workspaceId: string,
+    type: string,
     sourceIds?: string[]
   ): Promise<ArtifactResult> {
-    const data = await this.request<{ artifact: any }>(
-      `/api/workspaces/${workspaceId}/artifacts`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          type: "TAKEAWAYS",
-          sourceIds,
-        }),
-      }
-    );
-    return data.artifact;
+    const base = `/api/workspaces/${workspaceId}/artifacts`;
+    let artifact = await this.request<any>(base, {
+      method: "POST",
+      body: JSON.stringify({ type, ...(sourceIds?.length ? { sourceIds } : {}) }),
+    });
+
+    const deadline = Date.now() + 180_000;
+    while (
+      (artifact.status === "PENDING" || artifact.status === "PROCESSING") &&
+      Date.now() < deadline
+    ) {
+      await new Promise((r) => setTimeout(r, 3000));
+      artifact = await this.request<any>(`${base}/${artifact.id}`);
+    }
+    return toArtifact(artifact);
+  }
+
+  // The HTTP API accepts only { type, title, sourceIds }: focus prompts, card
+  // counts, difficulty and quiz topics are direct-mode features.
+  generateSummary(workspaceId: string, sourceIds?: string[]) {
+    return this.createArtifact(workspaceId, "SUMMARY", sourceIds);
+  }
+
+  createFlashcards(workspaceId: string) {
+    return this.createArtifact(workspaceId, "FLASHCARDS");
+  }
+
+  generateQuiz(workspaceId: string) {
+    return this.createArtifact(workspaceId, "QUIZ");
+  }
+
+  generateMindmap(workspaceId: string) {
+    return this.createArtifact(workspaceId, "MINDMAP");
+  }
+
+  generateTakeaways(workspaceId: string, sourceIds?: string[]) {
+    return this.createArtifact(workspaceId, "TAKEAWAYS", sourceIds);
   }
 
   async listArtifacts(workspaceId: string): Promise<ArtifactResult[]> {
-    const data = await this.request<{ artifacts: any[] }>(
-      `/api/workspaces/${workspaceId}/artifacts`
-    );
-    return data.artifacts || [];
+    const artifacts = await this.request<any[]>(`/api/workspaces/${workspaceId}/artifacts`);
+    return artifacts.map(toArtifact);
   }
+}
+
+function toArtifact(a: any): ArtifactResult {
+  return {
+    id: a.id,
+    workspaceId: a.workspaceId,
+    type: a.type,
+    title: a.title,
+    status: a.status,
+    content: a.content ?? null,
+    sourceIds: a.sourceIds ?? [],
+  };
 }

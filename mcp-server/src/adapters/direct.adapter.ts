@@ -1,6 +1,7 @@
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { config } from "../config.js";
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+import { config, serverRoot } from "../config.js";
 import type { OpenBookAdapter } from "./adapter.interface.js";
 import type {
   WorkspaceSummary,
@@ -12,78 +13,91 @@ import type {
   ArtifactResult,
 } from "../types.js";
 
-// Helper to resolve server dist modules
-function getServerModuleUrl(relativePath: string): string {
-  // Try several candidate root locations
-  const candidates = [
-    path.resolve(process.cwd(), "server/dist", relativePath),
-    path.resolve(process.cwd(), "../server/dist", relativePath),
-    path.resolve(
-      fileURLToPath(import.meta.url),
-      "../../../../server/dist",
-      relativePath
-    ),
-  ];
+// Direct mode runs OpenBook's own compiled server code (server/dist) in-process.
+const serverDist = path.join(serverRoot, "dist");
 
-  for (const candidate of candidates) {
-    try {
-      return pathToFileURL(candidate).href;
-    } catch {
-      // Continue
-    }
+function serverModule(relativePath: string): Promise<any> {
+  const file = path.join(serverDist, relativePath);
+  if (!fs.existsSync(file)) {
+    throw new Error(
+      `OpenBook server build not found at ${file}. Run "npm run build" in the server/ folder first.`
+    );
   }
-  return pathToFileURL(candidates[0]).href;
+  return import(pathToFileURL(file).href);
 }
 
-// Module cache
-let dbModule: any = null;
-let ragModule: any = null;
-let artifactModule: any = null;
-let sourceModule: any = null;
-let runnerModule: any = null;
-let tavilyModule: any = null;
+type Modules = {
+  prisma: any;
+  retrieveWorkspaceCandidates: (workspaceId: string, query: string, k?: number) => Promise<any[]>;
+  gatherSourceContext: (
+    workspaceId: string,
+    sourceIds?: string[]
+  ) => Promise<{ text: string; sourceIds: string[] }>;
+  generateArtifactContent: (type: string, sourceText: string) => Promise<unknown>;
+  processSourceById: (sourceId: string) => Promise<unknown>;
+  scrapeWebsite: (url: string) => Promise<{ title?: string; markdown: string; sourceUrl: string }>;
+  fetchYoutubeTranscript: (
+    url: string
+  ) => Promise<{ title?: string; content: string; videoId: string }>;
+  buildFaviconUrl: (url: string) => string | null;
+  searchWeb: (query: string) => Promise<{ results: any[] }>;
+};
 
-async function getModules() {
-  if (!dbModule) {
-    dbModule = await import(getServerModuleUrl("lib/db.js"));
-  }
-  if (!ragModule) {
-    ragModule = await import(getServerModuleUrl("lib/rag/retrieve.js"));
-  }
-  if (!artifactModule) {
-    artifactModule = await import(
-      getServerModuleUrl("services/artifact-generation.services.js")
-    );
-  }
-  if (!sourceModule) {
-    sourceModule = await import(
-      getServerModuleUrl("services/source.services.js")
-    );
-  }
-  if (!runnerModule) {
-    runnerModule = await import(
-      getServerModuleUrl("services/source-processing-runner.js")
-    );
-  }
-  if (!tavilyModule) {
-    try {
-      tavilyModule = await import(
-        getServerModuleUrl("lib/sources/tavily.js")
-      );
-    } catch (e) {
-      console.error("[MCP Direct Adapter] Tavily module notice:", e);
-    }
-  }
+let modulesPromise: Promise<Modules> | null = null;
 
-  return {
-    prisma: dbModule.default,
-    retrieveWorkspaceCandidates: ragModule.retrieveWorkspaceCandidates,
-    retrieveWorkspaceContext: ragModule.retrieveWorkspaceContext,
-    gatherSourceContext: artifactModule.gatherSourceContext,
-    generateArtifactContent: artifactModule.generateArtifactContent,
-    processSourceById: runnerModule.processSourceById,
-    searchWeb: tavilyModule?.searchWeb,
-  };
+function getModules(): Promise<Modules> {
+  if (!modulesPromise) {
+    modulesPromise = (async () => {
+      if (!config.databaseUrl) {
+        throw new Error(
+          "DATABASE_URL is not set. Add it to mcp-server/.env or server/.env (or pass it in the MCP client config)."
+        );
+      }
+      const [db, rag, artifact, runner, firecrawl, youtube, favicon, tavily] =
+        await Promise.all([
+          serverModule("lib/db.js"),
+          serverModule("lib/rag/retrieve.js"),
+          serverModule("services/artifact-generation.services.js"),
+          serverModule("services/source-processing-runner.js"),
+          serverModule("lib/sources/firecrawl.js"),
+          serverModule("lib/sources/youtube.js"),
+          serverModule("lib/sources/favicon.js"),
+          serverModule("lib/sources/tavily.js"),
+        ]);
+      return {
+        prisma: db.default,
+        retrieveWorkspaceCandidates: rag.retrieveWorkspaceCandidates,
+        gatherSourceContext: artifact.gatherSourceContext,
+        generateArtifactContent: artifact.generateArtifactContent,
+        processSourceById: runner.processSourceById,
+        scrapeWebsite: firecrawl.scrapeWebsite,
+        fetchYoutubeTranscript: youtube.fetchYoutubeTranscript,
+        buildFaviconUrl: favicon.buildFaviconUrl,
+        searchWeb: tavily.searchWeb,
+      };
+    })();
+    // Allow a retry after a failed load (e.g. server not built yet).
+    modulesPromise.catch(() => {
+      modulesPromise = null;
+    });
+  }
+  return modulesPromise;
+}
+
+/** Prisma filter that limits workspaces to OPENBOOK_USER_ID when it is set. */
+function ownerFilter() {
+  return config.userId ? { userId: config.userId } : {};
+}
+
+/** Throws unless the workspace exists (and belongs to OPENBOOK_USER_ID, when set). */
+async function assertWorkspace(prisma: any, workspaceId: string) {
+  const workspace = await prisma.workspace.findFirst({
+    where: { id: workspaceId, ...ownerFilter() },
+    select: { id: true },
+  });
+  if (!workspace) {
+    throw new Error(`Workspace with ID ${workspaceId} not found.`);
+  }
 }
 
 export class DirectAdapter implements OpenBookAdapter {
@@ -91,7 +105,7 @@ export class DirectAdapter implements OpenBookAdapter {
     const { prisma } = await getModules();
 
     const workspaces = await prisma.workspace.findMany({
-      where: config.userId ? { userId: config.userId } : undefined,
+      where: ownerFilter(),
       include: {
         _count: {
           select: {
@@ -118,8 +132,8 @@ export class DirectAdapter implements OpenBookAdapter {
   async getWorkspace(workspaceId: string): Promise<WorkspaceDetail> {
     const { prisma } = await getModules();
 
-    const workspace = await prisma.workspace.findUnique({
-      where: { id: workspaceId },
+    const workspace = await prisma.workspace.findFirst({
+      where: { id: workspaceId, ...ownerFilter() },
       include: {
         sources: {
           select: {
@@ -184,6 +198,7 @@ export class DirectAdapter implements OpenBookAdapter {
 
   async listDocuments(workspaceId: string): Promise<DocumentSummary[]> {
     const { prisma } = await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const sources = await prisma.source.findMany({
       where: { workspaceId },
@@ -210,12 +225,17 @@ export class DirectAdapter implements OpenBookAdapter {
 
   async getDocument(
     sourceId: string,
-    includeFullContent: boolean = true
+    includeFullContent: boolean = true,
+    workspaceId?: string
   ): Promise<DocumentDetail> {
     const { prisma } = await getModules();
 
-    const source = await prisma.source.findUnique({
-      where: { id: sourceId },
+    const source = await prisma.source.findFirst({
+      where: {
+        id: sourceId,
+        ...(workspaceId ? { workspaceId } : {}),
+        workspace: ownerFilter(),
+      },
       include: {
         chunks: {
           orderBy: { index: "asc" },
@@ -260,6 +280,7 @@ export class DirectAdapter implements OpenBookAdapter {
     const { retrieveWorkspaceCandidates, prisma } = await getModules();
 
     if (workspaceId) {
+      await assertWorkspace(prisma, workspaceId);
       const candidates = await retrieveWorkspaceCandidates(
         workspaceId,
         query,
@@ -278,13 +299,15 @@ export class DirectAdapter implements OpenBookAdapter {
       }));
     }
 
-    // If workspaceId is not specified, search across all chunks matching keywords or recent
+    // No workspace given: plain case-insensitive keyword match across all
+    // (owned) workspaces. Semantic search needs a workspace's vector namespace.
     const chunks = await prisma.sourceChunk.findMany({
       where: {
         content: {
           contains: query,
           mode: "insensitive",
         },
+        source: { workspace: ownerFilter() },
       },
       include: {
         source: {
@@ -316,55 +339,76 @@ export class DirectAdapter implements OpenBookAdapter {
     type: "url" | "text" | "youtube",
     contentOrUrl: string,
     title?: string
-  ): Promise<{ sourceId: string; status: string; title: string }> {
-    const { prisma, processSourceById } = await getModules();
+  ): Promise<{ sourceId: string; status: string; title: string; error?: string }> {
+    const m = await getModules();
+    const { prisma } = m;
+    await assertWorkspace(prisma, workspaceId);
 
-    let sourceType: "TEXT" | "WEBSITE" | "YOUTUBE" = "TEXT";
-    let sourceContent: string | null = null;
-    let sourceUrl: string | null = null;
-    let computedTitle = title || "Untitled Source";
+    // Fetch the text up front, as the server's import routes do: the processing
+    // pipeline only chunks and embeds `content`, it does not download URLs.
+    let data: {
+      type: "TEXT" | "WEBSITE" | "YOUTUBE";
+      title: string;
+      content: string;
+      url: string | null;
+      metadata?: Record<string, unknown>;
+    };
 
-    if (type === "text") {
-      sourceType = "TEXT";
-      sourceContent = contentOrUrl;
-      computedTitle = title || (contentOrUrl.slice(0, 35) + "...");
+    if (type === "url") {
+      const scraped = await m.scrapeWebsite(contentOrUrl);
+      const faviconUrl = m.buildFaviconUrl(scraped.sourceUrl);
+      data = {
+        type: "WEBSITE",
+        title: title || scraped.title || contentOrUrl,
+        content: scraped.markdown,
+        url: scraped.sourceUrl,
+        metadata: {
+          importedFrom: scraped.sourceUrl,
+          ...(faviconUrl ? { faviconUrl } : {}),
+        },
+      };
     } else if (type === "youtube") {
-      sourceType = "YOUTUBE";
-      sourceUrl = contentOrUrl;
-      computedTitle = title || `YouTube: ${contentOrUrl}`;
-    } else if (type === "url") {
-      sourceType = "WEBSITE";
-      sourceUrl = contentOrUrl;
-      computedTitle = title || `Web: ${contentOrUrl}`;
+      const transcript = await m.fetchYoutubeTranscript(contentOrUrl);
+      data = {
+        type: "YOUTUBE",
+        title: title?.trim() || transcript.title || `YouTube: ${transcript.videoId}`,
+        content: transcript.content,
+        url: contentOrUrl,
+        metadata: { videoId: transcript.videoId, videoTitle: transcript.title },
+      };
+    } else {
+      const firstLine = contentOrUrl.trim().split("\n")[0].slice(0, 80);
+      data = {
+        type: "TEXT",
+        title: title?.trim() || firstLine || "Untitled note",
+        content: contentOrUrl,
+        url: null,
+      };
     }
 
     const source = await prisma.source.create({
-      data: {
-        workspaceId,
-        type: sourceType,
-        title: computedTitle,
-        content: sourceContent,
-        url: sourceUrl,
-        status: "PENDING",
-      },
+      data: { workspaceId, status: "PENDING", ...data },
     });
 
-    // Run extraction, chunking, and vector indexing pipeline directly
+    // Extract → chunk → embed, synchronously, so the source is searchable on return.
+    let error: string | undefined;
     try {
-      await processSourceById(source.id);
+      await m.processSourceById(source.id);
     } catch (err) {
-      console.error(`[MCP] Pipeline processing error for source ${source.id}:`, err);
+      error = err instanceof Error ? err.message : String(err);
+      console.error(`[MCP] Processing failed for source ${source.id}:`, err);
     }
 
     const updated = await prisma.source.findUnique({
       where: { id: source.id },
-      select: { id: true, status: true, title: true },
+      select: { status: true, title: true },
     });
 
     return {
       sourceId: source.id,
-      status: updated?.status || "PROCESSING",
-      title: updated?.title || computedTitle,
+      status: updated?.status || "PENDING",
+      title: updated?.title || data.title,
+      ...(error ? { error } : {}),
     };
   }
 
@@ -395,6 +439,7 @@ export class DirectAdapter implements OpenBookAdapter {
   ): Promise<ArtifactResult> {
     const { prisma, gatherSourceContext, generateArtifactContent } =
       await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const { text, sourceIds: usedIds } = await gatherSourceContext(
       workspaceId,
@@ -436,6 +481,7 @@ export class DirectAdapter implements OpenBookAdapter {
   ): Promise<ArtifactResult> {
     const { prisma, gatherSourceContext, generateArtifactContent } =
       await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const { text, sourceIds: usedIds } = await gatherSourceContext(workspaceId);
 
@@ -472,6 +518,7 @@ export class DirectAdapter implements OpenBookAdapter {
   ): Promise<ArtifactResult> {
     const { prisma, gatherSourceContext, generateArtifactContent } =
       await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const { text, sourceIds: usedIds } = await gatherSourceContext(workspaceId);
 
@@ -506,6 +553,7 @@ export class DirectAdapter implements OpenBookAdapter {
   async generateMindmap(workspaceId: string): Promise<ArtifactResult> {
     const { prisma, gatherSourceContext, generateArtifactContent } =
       await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const { text, sourceIds: usedIds } = await gatherSourceContext(workspaceId);
 
@@ -539,6 +587,7 @@ export class DirectAdapter implements OpenBookAdapter {
   ): Promise<ArtifactResult> {
     const { prisma, gatherSourceContext, generateArtifactContent } =
       await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const { text, sourceIds: usedIds } = await gatherSourceContext(
       workspaceId,
@@ -571,6 +620,7 @@ export class DirectAdapter implements OpenBookAdapter {
 
   async listArtifacts(workspaceId: string): Promise<ArtifactResult[]> {
     const { prisma } = await getModules();
+    await assertWorkspace(prisma, workspaceId);
 
     const artifacts = await prisma.learningArtifact.findMany({
       where: { workspaceId },

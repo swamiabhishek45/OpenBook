@@ -27,6 +27,10 @@ export const getDocumentSchema = z.object({
     .optional()
     .default(true)
     .describe("Whether to include the complete raw text content"),
+  workspaceId: z
+    .string()
+    .optional()
+    .describe("Workspace that owns the source (speeds up lookup in API mode)"),
 });
 
 export const listDocumentsSchema = z.object({
@@ -73,6 +77,10 @@ export const documentToolDefinitions = [
         includeFullContent: {
           type: "boolean",
           description: "Whether to return the full text body (default: true)",
+        },
+        workspaceId: {
+          type: "string",
+          description: "Optional workspace ID that owns the source",
         },
       },
       required: ["sourceId"],
@@ -130,7 +138,8 @@ export async function handleDocumentTools(
     const parsed = getDocumentSchema.parse(args);
     const document = await adapter.getDocument(
       parsed.sourceId,
-      parsed.includeFullContent
+      parsed.includeFullContent,
+      parsed.workspaceId
     );
     return {
       content: [

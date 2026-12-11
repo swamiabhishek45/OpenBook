@@ -1,0 +1,26 @@
+{
+  "name": "openbook-mcp-server",
+  "version": "1.0.0",
+  "description": "Model Context Protocol (MCP) server for OpenBook research studio",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "openbook-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.6.1",
+    "dotenv": "^16.4.7",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

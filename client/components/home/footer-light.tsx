@@ -12,6 +12,7 @@ export function FooterLight() {
   useEffect(() => {
     const root = scene.current!;
     const canvas = root.querySelector("canvas")!;
+    const fallbackWordmark = root.querySelector<SVGTextElement>("[data-wordmark]")!;
     const lamp = root.querySelector<SVGSVGElement>("[data-lamp]")!;
     const cord = root.querySelector<SVGPathElement>("[data-cord]")!;
     const context = canvas.getContext("2d");
@@ -103,6 +104,7 @@ export function FooterLight() {
       light.addColorStop(1, "#514b43");
       ctx.fillStyle = light;
       for (const glyph of letters) ctx.fillText(glyph.letter, glyph.x, 422);
+      fallbackWordmark.style.visibility = "hidden";
     }
 
     function animate() {
@@ -186,9 +188,11 @@ export function FooterLight() {
     }
 
     const resize = () => {
+      if (!root.clientWidth) return;
       letters = layout();
       draw();
     };
+    resize();
     const sizes = new ResizeObserver(resize);
     sizes.observe(root);
     document.fonts.addEventListener("loadingdone", resize);
@@ -201,6 +205,7 @@ export function FooterLight() {
     window.addEventListener("blur", reset);
     return () => {
       cancelAnimationFrame(frame);
+      fallbackWordmark.style.visibility = "";
       sizes.disconnect();
       document.fonts.removeEventListener("loadingdone", resize);
       reduced.removeEventListener("change", reset);
@@ -218,6 +223,9 @@ export function FooterLight() {
       <canvas className="absolute inset-0 size-full [mask-image:linear-gradient(transparent,black_30%,black_86%,transparent)]" />
       <svg className="pointer-events-none absolute inset-0 size-full" viewBox="0 0 1200 590">
         <path data-cord="" d="M600 40V158" fill="none" stroke="#f6efe780" strokeWidth="1.3" vectorEffect="non-scaling-stroke" />
+        <text data-wordmark="" x="600" y="422" textAnchor="middle" textLength="920" lengthAdjust="spacingAndGlyphs" fontSize="240" fill="#e8c58c">
+          {word}
+        </text>
       </svg>
       <svg data-lamp="" className="pointer-events-none absolute inset-0 size-full origin-top-left [transform:translate(50%,33.56%)]" viewBox="0 0 1200 590" overflow="visible">
         <defs>

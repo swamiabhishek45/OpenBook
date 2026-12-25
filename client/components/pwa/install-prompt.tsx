@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Download, X } from "lucide-react";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -12,10 +13,33 @@ interface BeforeInstallPromptEvent extends Event {
 const DISMISS_KEY = "openbook_pwa_prompt_dismissed";
 
 export function InstallPrompt() {
+  const pathname = usePathname();
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
-  const [isVisible, setIsVisible] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
+  const [hasReachedIntegrations, setHasReachedIntegrations] = useState(false);
+
+  useEffect(() => {
+    if (pathname !== "/") return;
+
+    const checkScroll = () => {
+      const heading = document.getElementById("integrations-heading");
+      setHasReachedIntegrations(
+        window.scrollY > 0 &&
+        !!heading &&
+        heading.getBoundingClientRect().top < window.innerHeight * 0.9
+      );
+    };
+
+    const frame = requestAnimationFrame(checkScroll);
+    window.addEventListener("scroll", checkScroll, { passive: true });
+    window.addEventListener("resize", checkScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", checkScroll);
+      window.removeEventListener("resize", checkScroll);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     // 1. Detect if running in standalone mode (already installed)
@@ -29,28 +53,18 @@ export function InstallPrompt() {
 
     checkStandalone();
 
-    // 2. Check if user dismissed prompt recently (last 7 days)
-    const dismissedAt = localStorage.getItem(DISMISS_KEY);
-    if (dismissedAt) {
-      const daysSinceDismissed =
-        (Date.now() - parseInt(dismissedAt, 10)) / (1000 * 60 * 60 * 24);
-      if (daysSinceDismissed < 7) {
-        return;
-      }
-    }
-
-    // 3. Listen for browser install prompt
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setIsVisible(true);
+      const dismissedAt = Number(localStorage.getItem(DISMISS_KEY));
+      if (Date.now() - dismissedAt >= 7 * 24 * 60 * 60 * 1000) {
+        setDeferredPrompt(e as BeforeInstallPromptEvent);
+      }
     };
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstall);
 
     // 4. Listen for app installed event
     const handleAppInstalled = () => {
-      setIsVisible(false);
       setDeferredPrompt(null);
       localStorage.removeItem(DISMISS_KEY);
     };
@@ -68,10 +82,7 @@ export function InstallPrompt() {
 
     try {
       await deferredPrompt.prompt();
-      const choiceResult = await deferredPrompt.userChoice;
-      if (choiceResult.outcome === "accepted") {
-        setIsVisible(false);
-      }
+      await deferredPrompt.userChoice;
     } catch (err) {
       console.error("[PWA] Installation failed:", err);
     } finally {
@@ -80,11 +91,11 @@ export function InstallPrompt() {
   };
 
   const handleDismiss = () => {
-    setIsVisible(false);
+    setDeferredPrompt(null);
     localStorage.setItem(DISMISS_KEY, Date.now().toString());
   };
 
-  if (!isVisible || isStandalone) {
+  if (pathname !== "/" || !hasReachedIntegrations || !deferredPrompt || isStandalone) {
     return null;
   }
 

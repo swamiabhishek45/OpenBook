@@ -1,4 +1,4 @@
-import React from "react";
+import { FooterLight } from "./footer-light";
 import Link from "next/link";
 import { OpenBookLogo } from "@/features/auth";
 import { GithubIcon } from "./brand-icons";
@@ -53,13 +53,13 @@ const FOOTER_COLUMNS: { heading: string; links: FooterLink[] }[] = [
 
 function FooterItem({ link }: { link: FooterLink }) {
   const className =
-    "text-[13.5px] text-muted-foreground transition-colors hover:text-foreground";
+    "text-[13.5px] text-[#e4dbcf] transition-colors hover:text-white";
 
   if (link.soon || !link.href) {
     return (
-      <span className="inline-flex items-center gap-2 text-[13.5px] whitespace-nowrap text-muted-foreground/60">
+      <span className="inline-flex items-center gap-2 text-[13.5px] flex-wrap text-[#b7afa4]">
         {link.label}
-        <span className="rounded-full border border-border px-1.5 py-px text-[10px] tracking-wide text-muted-foreground/60">
+        <span className="rounded-full border border-white/20 px-1.5 py-px text-[10px] tracking-wide text-[#b7afa4]">
           Soon
         </span>
       </span>
@@ -89,16 +89,21 @@ function FooterItem({ link }: { link: FooterLink }) {
 export function SiteFooter() {
   return (
     <footer className="px-3 pt-3 pb-3 sm:px-6">
-      <div className="mx-auto w-full max-w-[1290px] rounded-[32px] bg-muted/60 px-7 py-12 sm:px-12 dark:bg-muted/70">
-        <div className="grid gap-12 lg:grid-cols-[1fr_2.3fr]">
-          <Link href="/" className="flex h-fit items-center" aria-label="OpenBook home">
-            <OpenBookLogo size={24} textSize="text-xl" />
+      <div className="mx-auto w-full max-w-[1290px] overflow-hidden rounded-[32px] bg-[#101012] text-[#f6efe7]">
+        <div className="mx-auto max-w-[1120px] px-6 pt-14 sm:px-12 sm:pt-20">
+          <Link href="/" className="inline-flex [&_svg]:invert dark:[&_svg]:invert-0" aria-label="OpenBook home">
+            <OpenBookLogo size={32} showText={false} />
           </Link>
 
-          <div className="grid grid-cols-2 gap-x-8 gap-y-10 sm:grid-cols-4">
+          <p className="mt-6 mb-12 max-w-[28rem] font-serif text-3xl leading-[1.12] tracking-tight sm:mb-16 sm:text-4xl">
+            OpenBook.{" "}
+            <span className="text-[#aba399]">The research notebook that talks back.</span>
+          </p>
+
+          <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-4">
             {FOOTER_COLUMNS.map((column) => (
               <div key={column.heading}>
-                <p className="text-xs text-muted-foreground/55">{column.heading}</p>
+                <p className="text-xs text-[#aba399]">{column.heading}</p>
                 <ul className="mt-4 flex flex-col gap-2.5">
                   {column.links.map((link) => (
                     <li key={link.label}>
@@ -111,8 +116,10 @@ export function SiteFooter() {
           </div>
         </div>
 
-        <div className="mt-14 flex items-center justify-between gap-4 border-t border-border pt-6">
-          <p className="text-[13px] text-muted-foreground/60">
+        <FooterLight />
+
+        <div className="mx-auto flex max-w-[1120px] items-center justify-between gap-4 px-6 pb-7 sm:px-12">
+          <p className="text-[13px] text-[#b7afa4]">
             &copy; {new Date().getFullYear()} OpenBook
           </p>
 
@@ -121,7 +128,7 @@ export function SiteFooter() {
               href={DOCS_URL}
               target="_blank"
               rel="noreferrer noopener"
-              className="text-[13px] text-muted-foreground/60 transition-colors hover:text-foreground"
+              className="text-[13px] text-[#b7afa4] transition-colors hover:text-white"
             >
               Docs
             </a>
@@ -130,7 +137,7 @@ export function SiteFooter() {
               target="_blank"
               rel="noreferrer noopener"
               aria-label="OpenBook on GitHub"
-              className="text-muted-foreground/60 transition-colors hover:text-foreground"
+              className="text-[#b7afa4] transition-colors hover:text-white"
             >
               <GithubIcon />
             </a>

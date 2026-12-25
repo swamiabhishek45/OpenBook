@@ -24,11 +24,12 @@ interface SourcesDemoProps {
 
 export function SourcesDemo({ header, note, imageFirst }: SourcesDemoProps) {
   const [active, setActive] = useState<ClipId>("pdf");
-  // Clips that failed to load fall back to the static screenshot.
-  const [missing, setMissing] = useState<Set<ClipId>>(() => new Set());
+  const [missingVideos, setMissingVideos] = useState<Set<ClipId>>(() => new Set());
+  const [missingPosters, setMissingPosters] = useState<Set<ClipId>>(() => new Set());
   const reduceMotion = useReducedMotion();
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const clip = CLIPS.find((c) => c.id === active)!;
+  const showPoster = reduceMotion || missingVideos.has(clip.id);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -99,19 +100,15 @@ export function SourcesDemo({ header, note, imageFirst }: SourcesDemoProps) {
           // Sized to the tallest clip (GitHub); shorter ones center on matching sand.
           style={{ aspectRatio: "1200 / 1192" }}
         >
-          {missing.has(clip.id) ? (
+          {showPoster ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src="/landing/source.png"
-              alt="The Add Source dialog, open on the PDF tab, with its drop zone and the other source types across the top"
-              className="absolute inset-0 size-full object-cover object-top"
-            />
-          ) : reduceMotion ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={src(clip.id, "jpg")}
-              alt={clip.alt}
-              onError={() => setMissing((prev) => new Set(prev).add(clip.id))}
+              key={clip.id}
+              src={missingPosters.has(clip.id) ? "/landing/source.png" : src(clip.id, "jpg")}
+              alt={missingPosters.has(clip.id) ? "OpenBook Add Source dialog with the PDF tab open" : clip.alt}
+              onError={missingPosters.has(clip.id) ? undefined : () => {
+                setMissingPosters((prev) => new Set(prev).add(clip.id));
+              }}
               className="absolute inset-0 size-full object-contain object-center"
             />
           ) : (
@@ -126,11 +123,11 @@ export function SourcesDemo({ header, note, imageFirst }: SourcesDemoProps) {
               muted
               playsInline
               preload="auto"
-              onError={() => setMissing((prev) => new Set(prev).add(clip.id))}
+              onError={() => setMissingVideos((prev) => new Set(prev).add(clip.id))}
               // A 404 during server render errors before React attaches onError,
               // so also read the element's error state once it mounts.
               ref={(el) => {
-                if (el?.error) setMissing((prev) => new Set(prev).add(clip.id));
+                if (el?.error) setMissingVideos((prev) => prev.has(clip.id) ? prev : new Set(prev).add(clip.id));
               }}
               className="absolute inset-0 size-full object-contain object-center"
             />

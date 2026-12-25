@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
+import { ShowcasePanel } from "./showcase-frame";
 
 const CLIPS = [
   { id: "pdf", label: "PDF", alt: "Uploading a PDF in the Add Source dialog" },
@@ -86,54 +87,45 @@ export function SourcesDemo({ header, note, imageFirst }: SourcesDemoProps) {
         </p>
       </div>
 
-      <div
-        className={cn(
-          "rounded-[28px] bg-muted/60 p-[clamp(12px,2.4vw,32px)] dark:bg-muted/70",
-          imageFirst && "lg:order-1"
-        )}
+      <ShowcasePanel
+        className={cn(imageFirst && "lg:order-1")}
+        id="source-clip"
+        role="tabpanel"
+        aria-labelledby={`source-tab-${active}`}
       >
-        <div
-          id="source-clip"
-          role="tabpanel"
-          aria-labelledby={`source-tab-${active}`}
-          className="relative overflow-hidden rounded-[14px] bg-[#f6efe7] shadow-[0_30px_60px_-24px_rgb(0_0_0/0.35)] ring-1 ring-black/5 dark:ring-white/10"
-          // Sized to the tallest clip (GitHub); shorter ones center on matching sand.
-          style={{ aspectRatio: "1200 / 1192" }}
-        >
-          {showPoster ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={clip.id}
-              src={missingPosters.has(clip.id) ? "/landing/source.png" : src(clip.id, "jpg")}
-              alt={missingPosters.has(clip.id) ? "OpenBook Add Source dialog with the PDF tab open" : clip.alt}
-              onError={missingPosters.has(clip.id) ? undefined : () => {
-                setMissingPosters((prev) => new Set(prev).add(clip.id));
-              }}
-              className="absolute inset-0 size-full object-contain object-center"
-            />
-          ) : (
-            // Keyed on the clip so switching tabs restarts it from the first frame.
-            <video
-              key={clip.id}
-              src={src(clip.id, "mp4")}
-              poster={src(clip.id, "jpg")}
-              aria-label={clip.alt}
-              autoPlay
-              loop
-              muted
-              playsInline
-              preload="auto"
-              onError={() => setMissingVideos((prev) => new Set(prev).add(clip.id))}
-              // A 404 during server render errors before React attaches onError,
-              // so also read the element's error state once it mounts.
-              ref={(el) => {
-                if (el?.error) setMissingVideos((prev) => prev.has(clip.id) ? prev : new Set(prev).add(clip.id));
-              }}
-              className="absolute inset-0 size-full object-contain object-center"
-            />
-          )}
-        </div>
-      </div>
+        {showPoster ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={clip.id}
+            src={missingPosters.has(clip.id) ? "/landing/source.png" : src(clip.id, "jpg")}
+            alt={missingPosters.has(clip.id) ? "OpenBook Add Source dialog with the PDF tab open" : clip.alt}
+            onError={missingPosters.has(clip.id) ? undefined : () => {
+              setMissingPosters((prev) => new Set(prev).add(clip.id));
+            }}
+            className="absolute inset-0 size-full object-contain object-center"
+          />
+        ) : (
+          // Keyed on the clip so switching tabs restarts it from the first frame.
+          <video
+            key={clip.id}
+            src={src(clip.id, "mp4")}
+            poster={src(clip.id, "jpg")}
+            aria-label={clip.alt}
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="auto"
+            onError={() => setMissingVideos((prev) => new Set(prev).add(clip.id))}
+            // A 404 during server render errors before React attaches onError,
+            // so also read the element's error state once it mounts.
+            ref={(el) => {
+              if (el?.error) setMissingVideos((prev) => prev.has(clip.id) ? prev : new Set(prev).add(clip.id));
+            }}
+            className="absolute inset-0 size-full object-contain object-center"
+          />
+        )}
+      </ShowcasePanel>
 
       {/* Warm the other clips so switching tabs doesn't flash. */}
       <div hidden>

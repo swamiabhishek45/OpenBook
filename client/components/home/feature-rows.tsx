@@ -19,7 +19,6 @@ interface Feature {
   demo?: "sources";
   image: string;
   alt: string;
-  aspect: string;
 }
 
 const FEATURES: Feature[] = [
@@ -40,7 +39,6 @@ const FEATURES: Feature[] = [
     // does not show what this row claims. Re-shoot it against a real cited answer and
     // restore an alt that describes the citations.
     alt: "A chat thread in an OpenBook notebook, showing a question and the assistant's reply",
-    aspect: "16 / 10",
   },
   {
     id: "sources",
@@ -58,7 +56,6 @@ const FEATURES: Feature[] = [
     demo: "sources",
     image: "/landing/source.png",
     alt: "The Add Source dialog, open on the PDF tab, with its drop zone and the other source types across the top",
-    aspect: "4 / 3",
   },
   {
     id: "podcast",
@@ -75,7 +72,6 @@ const FEATURES: Feature[] = [
     note: { code: "podcast.interrupt()", text: "Then the show resumes." },
     image: "/landing/podcast.png",
     alt: "An AI debate podcast episode hosted by Alex and Jordan, with an Interrupt and Ask button beside the player",
-    aspect: "16 / 10",
   },
   {
     id: "studio",
@@ -94,7 +90,6 @@ const FEATURES: Feature[] = [
     // TODO(landing): this row promises flashcards, quizzes and mind maps but the
     // screenshot shows only a mind map. Re-shoot against the Studio panel.
     alt: "A mind map generated from a notebook's sources, its branches expanded across the canvas",
-    aspect: "16 / 10",
   },
 ];
 
@@ -129,7 +124,7 @@ export function FeatureRows() {
             key={feature.id}
             id={feature.id}
             aria-labelledby={`${feature.id}-title`}
-            className="grid scroll-mt-28 items-center gap-10 pt-32 sm:pt-40 lg:grid-cols-[0.82fr_1fr] lg:gap-14"
+            className="grid grid-cols-1 scroll-mt-28 items-center gap-10 pt-32 sm:pt-40 lg:grid-cols-2 lg:gap-14"
           >
             {feature.demo === "sources" ? (
               <SourcesDemo header={header} note={feature.note} imageFirst={imageFirst} />
@@ -164,7 +159,6 @@ export function FeatureRows() {
                 <ShowcaseFrame
                   src={feature.image}
                   alt={feature.alt}
-                  aspect={feature.aspect}
                   className={cn(imageFirst && "lg:order-1")}
                 />
               </>

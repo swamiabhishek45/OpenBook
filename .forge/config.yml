@@ -1,0 +1,12 @@
+# Forge CI config. Every push and pull request runs the jobs below.
+# Generated for a Node.js project (found package.json). Edit the steps to fit your build.
+version: 1
+jobs:
+  test:
+    image: node:22
+    steps:
+      - run: npm ci
+      - run: npm test
+workflows:
+  main:
+    jobs: [test]

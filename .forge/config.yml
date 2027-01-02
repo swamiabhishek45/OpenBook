@@ -6,6 +6,7 @@ jobs:
     image: node:22
     steps:
       - run: npm ci
+      - run: npm ci --prefix server
       - run: npm test
 workflows:
   main:
